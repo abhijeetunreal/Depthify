@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Depthify - AI Depth Estimation</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        /* Hide scrollbar for clean UI */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #525252; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #737373; }
+        
+        /* Utility to hide elements easily via JS */
+        .hidden-view { display: none !important; }
+    </style>
+</head>
+<body class="flex h-screen bg-neutral-900 text-white font-sans overflow-hidden select-none">
+
+    <!-- Left Sidebar Control Panel -->
+    <div class="w-80 bg-neutral-800 p-6 flex flex-col gap-6 border-r border-neutral-700 overflow-y-auto shrink-0 z-20 shadow-xl">
+        <div>
+            <h1 class="text-2xl font-bold flex items-center gap-2 text-blue-400">
+                <i data-lucide="box" class="w-7 h-7"></i> Depthify
+            </h1>
+            <p class="text-neutral-400 text-sm mt-2 leading-relaxed">
+                Convert images to depth maps completely in your browser using Depth Anything.
+            </p>
+        </div>
+
+        <div class="space-y-4">
+            <!-- Upload Area -->
+            <div class="border-2 border-dashed border-neutral-600 rounded-xl p-6 text-center hover:bg-neutral-700/50 hover:border-blue-500/50 transition cursor-pointer relative group">
+                <input type="file" id="file-upload" accept="image/jpeg, image/png, image/webp" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
+                <i data-lucide="upload" class="w-8 h-8 mx-auto text-neutral-400 group-hover:text-blue-400 transition-colors mb-3"></i>
+                <p class="text-sm text-neutral-300 font-medium">Choose an image</p>
+                <p class="text-xs text-neutral-500 mt-1">or drag and drop it here</p>
+            </div>
+            
+            <!-- Sidebar Preview -->
+            <div id="sidebar-preview-container" class="relative rounded-lg overflow-hidden border border-neutral-700 aspect-video shadow-lg hidden-view">
+                <img id="sidebar-preview" class="w-full h-full object-cover" />
+            </div>
+
+            <!-- Process Button -->
+            <button id="process-btn" disabled class="w-full bg-blue-600 hover:bg-blue-500 disabled:bg-neutral-700 disabled:text-neutral-500 text-white font-semibold py-3 px-4 rounded-xl transition-all shadow-md active:scale-95 flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed">
+                <i data-lucide="loader-2" class="w-5 h-5 animate-spin"></i> Fetching AI Model
+            </button>
+            
+            <!-- Messages -->
+            <div id="error-msg" class="text-red-400 text-sm p-3 bg-red-400/10 rounded-lg border border-red-400/20 hidden-view"></div>
+            
+            <div id="loading-msg" class="text-blue-400 text-sm p-3 bg-blue-400/10 rounded-lg flex items-start gap-3 border border-blue-400/20 shadow-inner">
+                <i data-lucide="info" class="w-4 h-4 mt-0.5 flex-shrink-0"></i>
+                <span>Loading the neural network model. This might take a few moments on the first run.</span>
+            </div>
+        </div>
+
+        <!-- Exports -->
+        <div id="export-section" class="space-y-4 mt-auto pt-6 border-t border-neutral-700 hidden-view">
+            <h3 class="text-xs font-semibold text-neutral-400 uppercase tracking-widest">Export Results</h3>
+            <button id="btn-download-gray" class="w-full bg-neutral-700/50 hover:bg-neutral-600 text-neutral-200 py-2.5 px-4 rounded-lg transition-colors border border-neutral-600 flex items-center gap-3 text-sm cursor-pointer">
+                <i data-lucide="download" class="w-4 h-4"></i> Download Grayscale Map
+            </button>
+            <button id="btn-download-color" class="w-full bg-neutral-700/50 hover:bg-neutral-600 text-neutral-200 py-2.5 px-4 rounded-lg transition-colors border border-neutral-600 flex items-center gap-3 text-sm cursor-pointer">
+                <i data-lucide="download" class="w-4 h-4"></i> Download Heatmap (Magma)
+            </button>
+        </div>
+    </div>
+
+    <!-- Main Visualizer Content -->
+    <div class="flex-1 flex flex-col min-w-0 relative">
+        
+        <!-- View Tabs Header -->
+        <div id="tabs-container" class="absolute top-6 left-1/2 -translate-x-1/2 flex bg-neutral-800/80 backdrop-blur-md rounded-full p-1.5 border border-neutral-700/50 z-30 shadow-2xl">
+            <button data-target="original" class="tab-btn px-6 py-2 rounded-full text-sm font-semibold transition-all duration-300 bg-blue-600 text-white shadow-md">Original</button>
+            <button data-target="depth" disabled class="tab-btn px-6 py-2 rounded-full text-sm font-semibold transition-all duration-300 text-neutral-600 cursor-not-allowed">Depth Map</button>
+            <button data-target="3d" disabled class="tab-btn px-6 py-2 rounded-full text-sm font-semibold transition-all duration-300 text-neutral-600 cursor-not-allowed">3D Parallax</button>
+        </div>
+
+        <!-- Canvas Area -->
+        <div class="flex-1 w-full h-full flex items-center justify-center p-8 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-neutral-800 to-neutral-950">
+            
+            <!-- Empty State -->
+            <div id="view-empty" class="text-center text-neutral-500 flex flex-col items-center max-w-sm">
+                <i data-lucide="image" class="w-20 h-20 mb-6 opacity-40 drop-shadow-lg"></i>
+                <h2 class="text-xl font-medium text-neutral-400 mb-2">Ready to analyze</h2>
+                <p class="text-sm">Upload an image from the sidebar to generate a highly detailed depth map.</p>
+            </div>
+            
+            <!-- Original Image View -->
+            <img id="view-original" class="max-w-full max-h-full object-contain rounded-xl shadow-2xl border border-neutral-800 hidden-view" />
+
+            <!-- Depth Map View -->
+            <div id="view-depth" class="w-full h-full flex flex-col items-center justify-center hidden-view">
+                <div class="relative max-w-full max-h-[85%] rounded-xl shadow-2xl overflow-hidden border border-neutral-800">
+                    <canvas id="depth-canvas" class="w-full h-full object-contain"></canvas>
+                </div>
+                <div class="mt-8 flex gap-4 bg-neutral-800/80 p-3 px-5 rounded-full border border-neutral-700/50 shadow-lg backdrop-blur-sm">
+                    <label class="flex items-center gap-3 text-neutral-200 text-sm cursor-pointer font-medium select-none">
+                        <input type="checkbox" id="colormap-toggle" class="w-4 h-4 rounded bg-neutral-900 border-neutral-600 text-blue-500 cursor-pointer" />
+                        Apply Magma Colormap
+                    </label>
+                </div>
+            </div>
+
+            <!-- 3D Parallax View -->
+            <div id="view-3d" class="w-full h-full cursor-move active:cursor-grabbing rounded-xl overflow-hidden hidden-view relative">
+                <div id="three-container" class="w-full h-full"></div>
+                
+                <!-- 3D Controls -->
+                <div class="absolute bottom-8 left-1/2 -translate-x-1/2 bg-neutral-800/90 backdrop-blur-md rounded-2xl p-5 border border-neutral-700/50 flex flex-col items-center gap-3 z-30 w-80 shadow-2xl">
+                    <div class="flex justify-between w-full">
+                        <span class="text-xs font-bold text-neutral-400 uppercase tracking-widest">Displacement Scale</span>
+                        <span id="scale-display" class="text-xs font-mono text-blue-400 bg-blue-400/10 px-2 py-0.5 rounded">1.5x</span>
+                    </div>
+                    <input type="range" id="displacement-slider" min="0" max="5" step="0.1" value="1.5" class="w-full h-2 bg-neutral-700 rounded-lg appearance-none cursor-pointer accent-blue-500 hover:accent-blue-400 transition" />
+                    <p class="text-[10px] text-neutral-500 mt-1 flex items-center gap-1">
+                        <i data-lucide="refresh-ccw" class="w-3 h-3"></i> Move your mouse over the image to inspect depth
+                    </p>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- Application Logic -->
+    <script>
+        // Initialize Lucide Icons
+        lucide.createIcons();
+
+        // --- State ---
+        let state = {
+            modelReady: false,
+            modelLoading: true,
+            isProcessing: false,
+            errorMsg: null,
+            imageSrc: null,
+            depthData: null,
+            activeTab: 'original',
+            isColored: false,
+            displacementScale: 1.5
+        };
+
+        // --- DOM Elements ---
+        const els = {
+            fileUpload: document.getElementById('file-upload'),
+            sidebarPreviewContainer: document.getElementById('sidebar-preview-container'),
+            sidebarPreview: document.getElementById('sidebar-preview'),
+            processBtn: document.getElementById('process-btn'),
+            errorMsg: document.getElementById('error-msg'),
+            loadingMsg: document.getElementById('loading-msg'),
+            exportSection: document.getElementById('export-section'),
+            btnDownloadGray: document.getElementById('btn-download-gray'),
+            btnDownloadColor: document.getElementById('btn-download-color'),
+            tabBtns: document.querySelectorAll('.tab-btn'),
+            viewEmpty: document.getElementById('view-empty'),
+            viewOriginal: document.getElementById('view-original'),
+            viewDepth: document.getElementById('view-depth'),
+            view3d: document.getElementById('view-3d'),
+            depthCanvas: document.getElementById('depth-canvas'),
+            colormapToggle: document.getElementById('colormap-toggle'),
+            threeContainer: document.getElementById('three-container'),
+            displacementSlider: document.getElementById('displacement-slider'),
+            scaleDisplay: document.getElementById('scale-display'),
+        };
+
+        // --- Web Worker Code (Blob) ---
+        const WORKER_CODE = `
+            import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.0/dist/transformers.min.js';
+            
+            env.allowLocalModels = false;
+            if (env.backends?.onnx?.wasm) {
+                env.backends.onnx.wasm.numThreads = 1;
+            }
+
+            let depthEstimator = null;
+
+            self.onmessage = async (event) => {
+                const { type, payload } = event.data;
+
+                if (type === 'init') {
+                    self.postMessage({ type: 'status', status: 'loading_model' });
+                    try {
+                        depthEstimator = await pipeline('depth-estimation', 'Xenova/depth-anything-small-hf', { device: 'webgpu' });
+                        self.postMessage({ type: 'status', status: 'ready' });
+                    } catch (err) {
+                        console.warn("WebGPU not available, falling back to WASM");
+                        try {
+                            depthEstimator = await pipeline('depth-estimation', 'Xenova/depth-anything-small-hf', { device: 'wasm' });
+                            self.postMessage({ type: 'status', status: 'ready' });
+                        } catch (fallbackErr) {
+                            self.postMessage({ type: 'error', error: fallbackErr.message });
+                        }
+                    }
+                } else if (type === 'process') {
+                    self.postMessage({ type: 'status', status: 'processing' });
+                    try {
+                        const result = await depthEstimator(payload.image);
+                        const depthImage = result.depth;
+                        self.postMessage({ 
+                            type: 'complete', 
+                            result: {
+                                data: depthImage.data,
+                                width: depthImage.width,
+                                height: depthImage.height,
+                                channels: depthImage.channels
+                            }
+                        });
+                    } catch (err) {
+                        self.postMessage({ type: 'error', error: err.message });
+                    }
+                }
+            };
+        `;
+
+        // Initialize Web Worker
+        const blob = new Blob([WORKER_CODE], { type: 'application/javascript' });
+        const worker = new Worker(URL.createObjectURL(blob), { type: 'module' });
+
+        worker.onmessage = (e) => {
+            const { type, status, result, error } = e.data;
+            if (type === 'status') {
+                if (status === 'loading_model') {
+                    updateState({ modelLoading: true });
+                } else if (status === 'ready') {
+                    updateState({ modelLoading: false, modelReady: true });
+                } else if (status === 'processing') {
+                    updateState({ isProcessing: true });
+                }
+            } else if (type === 'complete') {
+                updateState({ isProcessing: false, depthData: result, activeTab: 'depth' });
+                drawDepthCanvas();
+                if (threeGlobals.scene) destroyThreeJS(); // Reset 3D view
+            } else if (type === 'error') {
+                updateState({ isProcessing: false, modelLoading: false, errorMsg: error });
+            }
+        };
+
+        // Start model loading immediately
+        worker.postMessage({ type: 'init' });
+
+        // --- Core UI Logic & Render ---
+        function updateState(newState) {
+            state = { ...state, ...newState };
+            renderUI();
+        }
+
+        function renderUI() {
+            // Process Button
+            if (state.modelLoading) {
+                els.processBtn.disabled = true;
+                els.processBtn.innerHTML = '<i data-lucide="loader-2" class="w-5 h-5 animate-spin"></i> Fetching AI Model';
+            } else if (state.isProcessing) {
+                els.processBtn.disabled = true;
+                els.processBtn.innerHTML = '<i data-lucide="loader-2" class="w-5 h-5 animate-spin"></i> Analyzing Depth...';
+            } else if (!state.imageSrc || !state.modelReady) {
+                els.processBtn.disabled = true;
+                els.processBtn.innerHTML = '<i data-lucide="layers" class="w-5 h-5"></i> Generate Depth Map';
+            } else {
+                els.processBtn.disabled = false;
+                els.processBtn.innerHTML = '<i data-lucide="layers" class="w-5 h-5"></i> Generate Depth Map';
+            }
+
+            // Messages & Exports
+            els.loadingMsg.classList.toggle('hidden-view', !state.modelLoading);
+            els.errorMsg.classList.toggle('hidden-view', !state.errorMsg);
+            if (state.errorMsg) els.errorMsg.innerHTML = `<strong>Error:</strong> ${state.errorMsg}`;
+            els.exportSection.classList.toggle('hidden-view', !state.depthData);
+
+            // Tabs Styling & Disabling
+            els.tabBtns.forEach(btn => {
+                const target = btn.dataset.target;
+                const isActive = target === state.activeTab;
+                const isDisabled = !state.depthData && target !== 'original';
+                
+                btn.disabled = isDisabled;
+                btn.className = `tab-btn px-6 py-2 rounded-full text-sm font-semibold transition-all duration-300 ${
+                    isActive 
+                        ? 'bg-blue-600 text-white shadow-md' 
+                        : isDisabled 
+                            ? 'text-neutral-600 cursor-not-allowed' 
+                            : 'text-neutral-400 hover:text-white hover:bg-neutral-700 cursor-pointer'
+                }`;
+            });
+
+            // View Management
+            els.viewEmpty.classList.toggle('hidden-view', state.imageSrc !== null);
+            els.viewOriginal.classList.toggle('hidden-view', !(state.imageSrc && state.activeTab === 'original'));
+            els.viewDepth.classList.toggle('hidden-view', state.activeTab !== 'depth');
+            els.view3d.classList.toggle('hidden-view', state.activeTab !== '3d');
+
+            // Switch to 3D View init
+            if (state.activeTab === '3d' && state.depthData && !threeGlobals.scene) {
+                initThreeJS();
+            } else if (state.activeTab !== '3d' && threeGlobals.animationId) {
+                // Pause animation loop if not active
+                cancelAnimationFrame(threeGlobals.animationId);
+                threeGlobals.animationId = null;
+            } else if (state.activeTab === '3d' && threeGlobals.scene && !threeGlobals.animationId) {
+                // Resume animation loop
+                animateThreeJS();
+            }
+
+            // Re-bind icons due to innerHTML updates
+            lucide.createIcons();
+        }
+
+        // --- Image Helpers ---
+        function getMagmaColor(val) {
+            const t = val / 255;
+            const r = Math.floor(255 * Math.min(1, 1.5 * t));
+            const g = Math.floor(255 * Math.min(1, 1.5 * t - 0.5));
+            const b = Math.floor(255 * Math.max(0, 0.5 - Math.abs(t - 0.5)));
+            return [Math.max(0, r), Math.max(0, g), Math.max(0, b)];
+        }
+
+        function processDepthData(depthResult, applyColormap = false) {
+            const { data, width, height } = depthResult;
+            const size = width * height;
+            const rgba = new Uint8ClampedArray(size * 4);
+            
+            let min = Infinity, max = -Infinity;
+            for (let i = 0; i < size; i++) {
+                if (data[i] < min) min = data[i];
+                if (data[i] > max) max = data[i];
+            }
+            const range = max - min || 1;
+
+            for (let i = 0; i < size; i++) {
+                const val = Math.floor(((data[i] - min) / range) * 255);
+                if (applyColormap) {
+                    const [r, g, b] = getMagmaColor(val);
+                    rgba[i * 4] = r;
+                    rgba[i * 4 + 1] = g;
+                    rgba[i * 4 + 2] = b;
+                    rgba[i * 4 + 3] = 255;
+                } else {
+                    rgba[i * 4] = val;
+                    rgba[i * 4 + 1] = val;
+                    rgba[i * 4 + 2] = val;
+                    rgba[i * 4 + 3] = 255;
+                }
+            }
+            return new ImageData(rgba, width, height);
+        }
+
+        function drawDepthCanvas() {
+            if (!state.depthData) return;
+            const ctx = els.depthCanvas.getContext('2d');
+            const imageData = processDepthData(state.depthData, state.isColored);
+            els.depthCanvas.width = state.depthData.width;
+            els.depthCanvas.height = state.depthData.height;
+            ctx.putImageData(imageData, 0, 0);
+        }
+
+        function downloadCanvas(filename, applyColormap) {
+            if (!state.depthData) return;
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = state.depthData.width;
+            tempCanvas.height = state.depthData.height;
+            const ctx = tempCanvas.getContext('2d');
+            ctx.putImageData(processDepthData(state.depthData, applyColormap), 0, 0);
+            
+            const link = document.createElement('a');
+            link.download = filename;
+            link.href = tempCanvas.toDataURL('image/png');
+            link.click();
+        }
+
+        // --- Event Listeners ---
+        els.fileUpload.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            
+            const img = new Image();
+            const reader = new FileReader();
+            
+            reader.onload = (event) => {
+                img.onload = () => {
+                    const MAX_SIZE = 1024;
+                    let { width, height } = img;
+                    
+                    if (width > MAX_SIZE || height > MAX_SIZE) {
+                        if (width > height) {
+                            height = Math.round((height * MAX_SIZE) / width);
+                            width = MAX_SIZE;
+                        } else {
+                            width = Math.round((width * MAX_SIZE) / height);
+                            height = MAX_SIZE;
+                        }
+                    }
+                    
+                    const canvas = document.createElement('canvas');
+                    canvas.width = width;
+                    canvas.height = height;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, width, height);
+                    
+                    const newSrc = canvas.toDataURL('image/jpeg', 0.8);
+                    els.viewOriginal.src = newSrc;
+                    els.sidebarPreview.src = newSrc;
+                    els.sidebarPreviewContainer.classList.remove('hidden-view');
+                    
+                    updateState({ imageSrc: newSrc, depthData: null, activeTab: 'original', errorMsg: null });
+                    if (threeGlobals.scene) destroyThreeJS();
+                };
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        });
+
+        els.processBtn.addEventListener('click', () => {
+            if (!state.imageSrc || !state.modelReady || state.isProcessing) return;
+            updateState({ errorMsg: null });
+            worker.postMessage({ type: 'process', payload: { image: state.imageSrc } });
+        });
+
+        els.tabBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                if (btn.disabled) return;
+                updateState({ activeTab: btn.dataset.target });
+            });
+        });
+
+        els.colormapToggle.addEventListener('change', (e) => {
+            updateState({ isColored: e.target.checked });
+            drawDepthCanvas();
+        });
+
+        els.displacementSlider.addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            els.scaleDisplay.textContent = val.toFixed(1) + 'x';
+            updateState({ displacementScale: val });
+            if (threeGlobals.material) {
+                threeGlobals.material.displacementScale = val;
+            }
+        });
+
+        els.btnDownloadGray.addEventListener('click', () => downloadCanvas('depth_grayscale.png', false));
+        els.btnDownloadColor.addEventListener('click', () => downloadCanvas('depth_colored.png', true));
+
+
+        // --- Three.js Integration ---
+        let threeGlobals = {
+            scene: null, camera: null, renderer: null, plane: null, material: null,
+            animationId: null, targetRotationX: 0, targetRotationY: 0
+        };
+
+        function initThreeJS() {
+            if (!state.depthData || !state.imageSrc) return;
+            
+            const container = els.threeContainer;
+            container.innerHTML = ''; // Clear previous
+            
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+            
+            const scene = new THREE.Scene();
+            const camera = new THREE.PerspectiveCamera(75, width / height, 0.1, 1000);
+            camera.position.z = 5;
+            
+            const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(width, height);
+            container.appendChild(renderer.domElement);
+            
+            // Textures
+            const colorTexture = new THREE.TextureLoader().load(state.imageSrc);
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = state.depthData.width;
+            tempCanvas.height = state.depthData.height;
+            tempCanvas.getContext('2d').putImageData(processDepthData(state.depthData, false), 0, 0);
+            const depthTexture = new THREE.TextureLoader().load(tempCanvas.toDataURL());
+            
+            // Geometry
+            const aspect = state.depthData.width / state.depthData.height;
+            const maxPlaneSize = 6;
+            let planeWidth = aspect > 1 ? maxPlaneSize : maxPlaneSize * aspect;
+            let planeHeight = aspect > 1 ? maxPlaneSize / aspect : maxPlaneSize;
+            
+            const geometry = new THREE.PlaneGeometry(planeWidth, planeHeight, 256, 256);
+            const material = new THREE.MeshStandardMaterial({
+                map: colorTexture,
+                displacementMap: depthTexture,
+                displacementScale: state.displacementScale,
+                side: THREE.DoubleSide,
+                roughness: 0.8,
+                metalness: 0.1
+            });
+            
+            const plane = new THREE.Mesh(geometry, material);
+            scene.add(plane);
+            
+            // Lighting
+            scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            dirLight.position.set(5, 5, 5);
+            scene.add(dirLight);
+            
+            // Save to globals
+            threeGlobals = { ...threeGlobals, scene, camera, renderer, plane, material };
+
+            // Start animation
+            animateThreeJS();
+        }
+
+        function animateThreeJS() {
+            if (!threeGlobals.scene) return;
+            threeGlobals.animationId = requestAnimationFrame(animateThreeJS);
+            
+            threeGlobals.plane.rotation.x += (threeGlobals.targetRotationX - threeGlobals.plane.rotation.x) * 0.05;
+            threeGlobals.plane.rotation.y += (threeGlobals.targetRotationY - threeGlobals.plane.rotation.y) * 0.05;
+            
+            threeGlobals.renderer.render(threeGlobals.scene, threeGlobals.camera);
+        }
+
+        function destroyThreeJS() {
+            if (threeGlobals.animationId) cancelAnimationFrame(threeGlobals.animationId);
+            if (threeGlobals.renderer) {
+                threeGlobals.renderer.dispose();
+                els.threeContainer.innerHTML = '';
+            }
+            if (threeGlobals.plane) {
+                threeGlobals.plane.geometry.dispose();
+                threeGlobals.material.dispose();
+            }
+            threeGlobals = { scene: null, camera: null, renderer: null, plane: null, material: null, animationId: null, targetRotationX: 0, targetRotationY: 0 };
+        }
+
+        // Mouse Parallax Listeners
+        els.view3d.addEventListener('mousemove', (e) => {
+            if (state.activeTab !== '3d' || !threeGlobals.scene) return;
+            const rect = els.view3d.getBoundingClientRect();
+            const x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+            const y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+            threeGlobals.targetRotationY = x * 0.4;
+            threeGlobals.targetRotationX = -y * 0.4;
+        });
+
+        // Resize Listener
+        window.addEventListener('resize', () => {
+            if (state.activeTab === '3d' && threeGlobals.renderer) {
+                const width = els.threeContainer.clientWidth;
+                const height = els.threeContainer.clientHeight;
+                threeGlobals.renderer.setSize(width, height);
+                threeGlobals.camera.aspect = width / height;
+                threeGlobals.camera.updateProjectionMatrix();
+            }
+        });
+
+    </script>
+</body>
+</html>
